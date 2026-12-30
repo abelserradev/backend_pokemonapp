@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field, field_validator, model_validator
-from typing import Optional, List, Dict, Literal
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+from typing import Annotated, Optional, List, Dict, Literal
 from datetime import datetime
 
 from app.utils.card_presentation import build_card_presentation, build_sprites_dict
@@ -72,6 +72,13 @@ class UserPokemonResponse(BaseModel):
     @model_validator(mode="after")
     def enrich_presentation(self):
         return _attach_presentation_fields(self)
+
+
+class UpdateAbilityRequest(BaseModel):
+    # Solo el PATCH exige una habilidad: el alta y las respuestas admiten valores vacíos heredados.
+    selected_ability: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+    ]
 
 
 # Modelos para Training Sessions
