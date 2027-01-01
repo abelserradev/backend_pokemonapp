@@ -16,6 +16,11 @@ from app.models.pokemon import (
     PokemonTeamMemberResponse, UpdateTeamEvsRequest
 )
 from app.utils.dates import utc_now
+from app.service.ownership import get_owned_team, get_owned_user_pokemon
+from app.service.training_cleanup import (
+    discard_training_sessions, discard_training_sessions_if_unused
+)
+from app.service.transactions import transaction
 
 logger = logging.getLogger("pokemon-api.pokemon")
 
@@ -46,8 +51,10 @@ def add_pokemon_to_team(user_id: int, pokemon_data: UserPokemonCreate, db: Sessi
         nickname=pokemon_data.nickname,
         level=pokemon_data.level
     )
-    db.add(db_pokemon)
-    db.commit()
+    with transaction(db):
+        # POST /teams y clear-all dejan sesiones huérfanas; el alta siempre empieza sin EVs.
+        discard_training_sessions(user_id, pokemon_data.pokemon_id, db)
+        db.add(db_pokemon)
     db.refresh(db_pokemon)
 
     # IMPORTANTE: Crear sesión CON todos los datos
@@ -83,16 +90,11 @@ def get_user_team(user_id: int, db: Session):
     return db.query(UserPokemon).filter(UserPokemon.user_id == user_id).all()
 
 def remove_pokemon_from_team(user_id: int, pokemon_id: int, db: Session):
-    pokemon = db.query(UserPokemon).filter(
-        UserPokemon.id == pokemon_id,
-        UserPokemon.user_id == user_id
-    ).first()
+    pokemon = get_owned_user_pokemon(user_id, pokemon_id, db)
 
-    if not pokemon:
-        raise ValueError("Pokémon no encontrado")
-
-    db.delete(pokemon)
-    db.commit()
+    with transaction(db):
+        discard_training_sessions_if_unused(pokemon, db)
+        db.delete(pokemon)
     return {"message": "Pokémon eliminado del equipo"}
 
 # ===== TRAINING SESSIONS =====
@@ -595,15 +597,7 @@ def get_user_teams(user_id: int, db: Session) -> List[PokemonTeamResponse]:
 
 def get_team_by_id(user_id: int, team_id: int, db: Session) -> PokemonTeamResponse:
 
-    team = db.query(PokemonTeam).filter(
-        PokemonTeam.id == team_id,
-        PokemonTeam.user_id == user_id
-    ).first()
-
-    if not team:
-        raise ValueError("Equipo no encontrado")
-
-    return team
+    return get_owned_team(user_id, team_id, db)
 
 
 def update_pokemon_team(user_id: int, team_id: int, update_data: PokemonTeamUpdate, db: Session) -> PokemonTeamResponse:
