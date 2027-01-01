@@ -10,6 +10,18 @@ from typing import Any, Dict, List, Literal, Optional
 
 FoilKind = Literal["standard", "holo", "shiny"]
 
+SPRITE_ROOT = (
+    "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon"
+)
+
+
+def sprite_or_default(pokemon_id: int, sprite_url: Optional[str]) -> str:
+    """Older rows stored a null sprite; clients still need a usable image URL."""
+    stored = (sprite_url or "").strip()
+    if stored:
+        return stored
+    return f"{SPRITE_ROOT}/{pokemon_id}.png"
+
 
 def build_sprites_dict(sprite_url: Optional[str]) -> Optional[Dict[str, str]]:
     """Legacy frontend shape: same URL mirrored into four sprite slots."""
