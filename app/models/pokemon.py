@@ -2,7 +2,11 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator, model
 from typing import Annotated, Optional, List, Dict, Literal
 from datetime import datetime
 
-from app.utils.card_presentation import build_card_presentation, build_sprites_dict
+from app.utils.card_presentation import (
+    build_card_presentation,
+    build_sprites_dict,
+    sprite_or_default,
+)
 
 
 class CardPresentation(BaseModel):
@@ -20,6 +24,11 @@ def _attach_presentation_fields(model: BaseModel) -> BaseModel:
     artwork = getattr(model, "pokemon_artwork", None)
     types = getattr(model, "pokemon_types", None)
     name = getattr(model, "pokemon_name", None)
+    pokemon_id = getattr(model, "pokemon_id", None)
+
+    if pokemon_id:
+        sprite = sprite_or_default(pokemon_id, sprite)
+        model.pokemon_sprite = sprite
 
     if getattr(model, "sprites", None) is None:
         model.sprites = build_sprites_dict(sprite)
@@ -182,6 +191,11 @@ class SmartFavoriteResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+    @model_validator(mode="after")
+    def fill_missing_sprite(self):
+        self.pokemon_sprite = sprite_or_default(self.pokemon_id, self.pokemon_sprite)
+        return self
 
 
 class PokemonTeamMemberCreate(BaseModel):
