@@ -2,9 +2,9 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Depends, status
 from sqlalchemy.orm import Session
-from typing import List
+from typing import Annotated, List
 from app.models.pokemon import (
-    UserPokemonCreate, UserPokemonResponse,
+    UserPokemonCreate, UserPokemonResponse, UpdateAbilityRequest,
     TrainingSessionCreate, TrainingSessionUpdate, TrainingSessionResponse,
     FavoritePokemonCreate, FavoritePokemonResponse,
     SearchHistoryCreate, SearchHistoryResponse, SmartFavoriteResponse,
@@ -26,10 +26,12 @@ from app.service.pokemon import (
 from app.service.auth import get_current_user
 from app.database import get_db
 from app.utils.dates import utc_now
+from app.service.team_member import update_member_moves
+from app.service.user_pokemon import update_selected_ability
+from app.service.ownership import MSG_POKEMON_NO_ENCONTRADO
+from app.routes.errors import MSG_ERROR_INTERNO, map_service_errors
 
 logger = logging.getLogger("pokemon-api.pokemon")
-
-MSG_ERROR_INTERNO = "Error interno del servidor"
 
 router = APIRouter()
 
@@ -124,6 +126,25 @@ async def remove_from_team(
         return remove_pokemon_from_team(current_user.id, team_pokemon_id, db)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+@router.patch(
+    "/team/{team_pokemon_id}/ability",
+    response_model=UserPokemonResponse,
+    responses={
+        404: {"description": MSG_POKEMON_NO_ENCONTRADO},
+        500: {"description": MSG_ERROR_INTERNO},
+    },
+)
+def update_ability(
+    team_pokemon_id: int,
+    request: UpdateAbilityRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    with map_service_errors(
+        "Error al actualizar habilidad (team_pokemon_id=%s)", team_pokemon_id
+    ):
+        return update_selected_ability(current_user.id, team_pokemon_id, request, db)
 
 @router.post("/training", response_model=TrainingSessionResponse)
 async def create_session(
@@ -540,59 +561,7 @@ async def update_team_member_moves(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    try:
-        # Verificar que el equipo pertenece al usuario
-        team = db.query(PokemonTeam).filter(
-            PokemonTeam.id == team_id,
-            PokemonTeam.user_id == current_user.id
-        ).first()
-
-        if not team:
-            raise HTTPException(
-                status_code=404,
-                detail="Equipo no encontrado"
-            )
-
-        # Buscar el miembro del equipo
-        member = db.query(PokemonTeamMember).filter(
-            PokemonTeamMember.id == member_id,
-            PokemonTeamMember.team_id == team_id
-        ).first()
-
-        if not member:
-            raise HTTPException(
-                status_code=404,
-                detail="Miembro del equipo no encontrado"
-            )
-
-        # Actualizar solo los movimientos que se enviaron en el request
-        # Si el campo no se envió (None), no se modifica
-        if request.move_1 is not None:
-            member.move_1 = request.move_1
-        if request.move_2 is not None:
-            member.move_2 = request.move_2
-        if request.move_3 is not None:
-            member.move_3 = request.move_3
-        if request.move_4 is not None:
-            member.move_4 = request.move_4
-
-        # Actualizar timestamp del equipo
-        team.updated_at = utc_now()
-
-        db.commit()
-        db.refresh(member)
-
-        return member
-
-    except HTTPException:
-        raise
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-    except Exception:
-        db.rollback()
-        logger.exception(
-            "Error al actualizar movimientos (team_id=%s, member_id=%s)",
-            team_id,
-            member_id,
-        )
-        raise HTTPException(status_code=500, detail=MSG_ERROR_INTERNO) from None
+    with map_service_errors(
+        "Error al actualizar movimientos (team_id=%s, member_id=%s)", team_id, member_id
+    ):
+        return update_member_moves(current_user.id, team_id, member_id, request, db)
